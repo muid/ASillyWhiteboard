@@ -1,0 +1,20 @@
+[package]
+name = "aswb-ui-egui"
+description = "A Silly Whiteboard's shared egui interface, used by the desktop and web builds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aswb-core = { workspace = true }
+egui = { workspace = true }
+serde = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = "0.2.39"
+rodio = "0.21.1"
+winrt-notification = "0.5.1"

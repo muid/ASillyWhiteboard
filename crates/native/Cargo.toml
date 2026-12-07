@@ -1,0 +1,18 @@
+[package]
+name = "aswb-native"
+description = "A Silly Whiteboard desktop backend: board persistence on a worker thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aswb-core = { workspace = true }
+log = { workspace = true }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde_json = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
