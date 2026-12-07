@@ -313,6 +313,12 @@ fn run(
             }),
             Command::RemoveTag { path, id } => {
                 tag_op(path.as_deref().or(default_path.as_deref()), true, |conn| {
+                    // items.idtag is a foreign key — untag before the
+                    // tag goes.
+                    conn.execute(
+                        "UPDATE items SET idtag = NULL WHERE idtag = ?1",
+                        rusqlite::params![id],
+                    )?;
                     conn.execute("DELETE FROM tag WHERE id = ?1", rusqlite::params![id])?;
                     Ok(())
                 })
@@ -421,6 +427,12 @@ fn run(
                 &board_id,
                 true,
                 |conn| {
+                    // strokes.iditem is a foreign key — detach cards
+                    // before their item goes.
+                    conn.execute(
+                        "UPDATE strokes SET iditem = NULL WHERE iditem = ?1",
+                        rusqlite::params![id],
+                    )?;
                     conn.execute("DELETE FROM items WHERE id = ?1", rusqlite::params![id])?;
                     Ok(())
                 },
@@ -581,14 +593,67 @@ fn save_db(path: &Path, board: &Board, tags: &[Tag], items: &[TodoItem]) -> DbRe
          ON CONFLICT(id) DO UPDATE SET zoom = excluded.zoom, name = excluded.name",
         rusqlite::params![board.id, name, user_id, f64::from(board.zoom)],
     )?;
-    tx.execute(
-        "DELETE FROM strokes WHERE idwhiteboard = ?1",
-        rusqlite::params![board.id],
-    )?;
+    // images.id references strokes.id — images go first or the stroke
+    // delete trips the foreign key.
     tx.execute(
         "DELETE FROM images WHERE idwhiteboard = ?1",
         rusqlite::params![board.id],
     )?;
+    tx.execute(
+        "DELETE FROM strokes WHERE idwhiteboard = ?1",
+        rusqlite::params![board.id],
+    )?;
+    // Tags and items ride along so a Save As into a fresh file carries
+    // them — upserts, never wipes, so absent rows stay untouched. They
+    // land before the strokes: `strokes.iditem` and `items.idtag` are
+    // foreign keys and must find their rows already here.
+    {
+        // A real upsert, not REPLACE — REPLACE deletes and re-inserts,
+        // and the momentary delete trips items.idtag's foreign key.
+        let mut ins = tx.prepare(
+            "INSERT INTO tag (id, name, created_on, modified_on)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+                 created_on = excluded.created_on,
+                 modified_on = excluded.modified_on",
+        )?;
+        for t in tags {
+            ins.execute(rusqlite::params![t.id, t.name, t.created_on, t.modified_on])?;
+        }
+    }
+    {
+        let mut ins = tx.prepare(
+            "INSERT INTO items
+             (id, type, status, name, idwhiteboard, idtag, priority,
+              created_on, modified_on, createdby, modifiedby, duedate)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET type = excluded.type,
+                 status = excluded.status, name = excluded.name,
+                 idwhiteboard = excluded.idwhiteboard,
+                 idtag = excluded.idtag, priority = excluded.priority,
+                 created_on = excluded.created_on,
+                 modified_on = excluded.modified_on,
+                 createdby = excluded.createdby,
+                 modifiedby = excluded.modifiedby,
+                 duedate = excluded.duedate",
+        )?;
+        for i in items {
+            ins.execute(rusqlite::params![
+                i.id,
+                i.r#type,
+                i.status,
+                i.name,
+                board.id,
+                i.tag,
+                i.priority,
+                i.created_on,
+                i.modified_on,
+                user_id,
+                user_id,
+                i.duedate,
+            ])?;
+        }
+    }
     {
         let mut ins = tx.prepare(
             "INSERT INTO strokes
@@ -626,41 +691,6 @@ fn save_db(path: &Path, board: &Board, tags: &[Tag], items: &[TodoItem]) -> DbRe
             }
         }
     }
-    // Tags and items ride along so a Save As into a fresh file carries
-    // them — upserts, never wipes, so absent rows stay untouched.
-    {
-        let mut ins = tx.prepare(
-            "INSERT OR REPLACE INTO tag (id, name, created_on, modified_on)
-             VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for t in tags {
-            ins.execute(rusqlite::params![t.id, t.name, t.created_on, t.modified_on])?;
-        }
-    }
-    {
-        let mut ins = tx.prepare(
-            "INSERT OR REPLACE INTO items
-             (id, type, status, name, idwhiteboard, idtag, priority,
-              created_on, modified_on, createdby, modifiedby, duedate)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        )?;
-        for i in items {
-            ins.execute(rusqlite::params![
-                i.id,
-                i.r#type,
-                i.status,
-                i.name,
-                board.id,
-                i.tag,
-                i.priority,
-                i.created_on,
-                i.modified_on,
-                user_id,
-                user_id,
-                i.duedate,
-            ])?;
-        }
-    }
     // Which app wrote the file — useful context when another instance's
     // version disagrees with what the file contains.
     tx.execute(
@@ -689,8 +719,10 @@ fn delete_board(path: Option<&Path>, board_id: &str) -> Event {
     let result = (|| -> DbResult<(Vec<BoardRef>, i64)> {
         let mut conn = connect(path)?;
         let tx = conn.transaction()?;
+        // Dependants first: images → strokes, then strokes → items,
+        // then items → whiteboards — the foreign keys demand the order.
         tx.execute(
-            "DELETE FROM items WHERE idwhiteboard = ?1",
+            "DELETE FROM images WHERE idwhiteboard = ?1",
             rusqlite::params![board_id],
         )?;
         tx.execute(
@@ -698,7 +730,7 @@ fn delete_board(path: Option<&Path>, board_id: &str) -> Event {
             rusqlite::params![board_id],
         )?;
         tx.execute(
-            "DELETE FROM images WHERE idwhiteboard = ?1",
+            "DELETE FROM items WHERE idwhiteboard = ?1",
             rusqlite::params![board_id],
         )?;
         tx.execute(
@@ -1123,4 +1155,57 @@ fn load_db(path: &Path, board_id: Option<&str>) -> DbResult<(Board, i64)> {
         board.strokes.push(s);
     }
     Ok((board, get_rev(&conn)?))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use aswb_core::protocol::{Tag, TodoItem};
+    use aswb_core::{Board, Stroke, StrokeKind};
+
+    /// The foreign keys bite on order alone: images must go before the
+    /// strokes they point at, items before the cards that name them —
+    /// and upserts must not delete a row another table references.
+    #[test]
+    fn a_board_with_an_image_and_a_card_saves_twice() {
+        let dir = std::env::temp_dir().join(format!("aswb-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.aswb");
+        let mut board = Board::default();
+        // A card stroke — `strokes.iditem` must resolve against `items`.
+        board.add(Stroke {
+            kind: StrokeKind::Item,
+            iditem: Some("item-1".into()),
+            ..Stroke::default()
+        });
+        // An image — `images.id` references the stroke's id.
+        board.add(Stroke {
+            kind: StrokeKind::Image,
+            image_png: vec![137, 80, 78, 71],
+            ..Stroke::default()
+        });
+        let tags = vec![Tag {
+            id: "tag-1".into(),
+            name: "one".into(),
+            created_on: None,
+            modified_on: None,
+        }];
+        let items = vec![TodoItem {
+            id: "item-1".into(),
+            r#type: 1,
+            status: 0,
+            name: "a todo".into(),
+            tag: Some("tag-1".into()),
+            priority: 0,
+            duedate: None,
+            created_on: None,
+            modified_on: None,
+        }];
+        // The second save exercises the upsert paths on rows other
+        // tables reference.
+        assert!(save_db(&path, &board, &tags, &items).is_ok());
+        assert!(save_db(&path, &board, &tags, &items).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

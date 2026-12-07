@@ -331,6 +331,10 @@ pub struct BoardUi {
     /// The final `ViewportCommand::Close` went out — never send
     /// `CancelClose` after it or the app can't exit.
     close_sent: bool,
+    /// The reason the quit dialog is up — the save-on-quit failed, or a
+    /// second quit click arrived while it was still running. Answering
+    /// "quit anyway" exits without saving.
+    confirm_quit: Option<String>,
     /// The selected stroke's id, while the select tool is active.
     selected: Option<String>,
     /// The pick set: objects the alignment/normalize actions and the
@@ -479,6 +483,7 @@ impl BoardUi {
             last_title: None,
             closing: false,
             close_sent: false,
+            confirm_quit: None,
             textures: std::collections::HashMap::new(),
             status: None,
             known_rev: None,
@@ -680,6 +685,11 @@ impl BoardUi {
                     self.known_rev = Some(rev);
                 }
                 Event::Failed { message } => {
+                    // A failed save-on-quit can't just swallow the close —
+                    // ask whether to exit anyway, unsaved changes and all.
+                    if self.closing {
+                        self.confirm_quit = Some(message.clone());
+                    }
                     self.closing = false;
                     self.save_in_flight = false;
                     self.status = Some((message, now + STATUS_SECS));
@@ -871,10 +881,48 @@ impl BoardUi {
         }
 
         self.tags_window(ctx, &now_iso);
+        self.quit_dialog(ctx);
+    }
+
+    /// The "couldn't save — quit anyway?" dialog: shown when the
+    /// save-on-quit failed, or a second quit arrived while it ran.
+    fn quit_dialog(&mut self, ctx: &egui::Context) {
+        let Some(reason) = self.confirm_quit.clone() else {
+            return;
+        };
+        let mut quit = false;
+        let mut stay = false;
+        egui::Window::new(tl!("Unsaved changes"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(&reason);
+                ui.label(tl!(
+                    "Quit anyway? Changes since the last save will be lost."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button(tl!("Quit anyway")).clicked() {
+                        quit = true;
+                    }
+                    if ui.button(tl!("Stay")).clicked() {
+                        stay = true;
+                    }
+                });
+            });
+        if quit {
+            self.confirm_quit = None;
+            self.closing = false;
+            self.close_sent = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if stay {
+            self.confirm_quit = None;
+        }
     }
 
     /// The window was asked to close → save first; `Event::Saved` sends
-    /// the real Close. A second click while saving is ignored.
+    /// the real Close. A second click while the save is still out asks
+    /// whether to quit anyway — a hung share shouldn't trap the app.
     fn close_request(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         // `close_requested` may stay latched after the request — once
         // the real Close went out, don't cancel it back.
@@ -883,6 +931,7 @@ impl BoardUi {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if self.closing {
+            self.confirm_quit = Some(tl!("the save is still running").to_owned());
             return;
         }
         let path = match self.path.clone() {

@@ -181,7 +181,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "aswb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "aswb-core",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "aswb-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "aswb-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aswb-core",
  "log",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "aswb-ui-egui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aswb-core",
  "egui",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "aswb-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aswb-core",
  "aswb-ui-egui",
@@ -3585,7 +3585,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "yoke"
